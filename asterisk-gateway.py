@@ -13,7 +13,7 @@ import struct
 import uuid
 
 from usb_control import DEVICE_SCRIPT, adb_environment
-from sms_gateway import messaging, phone_events
+from sms_gateway import SmsError, companion_call, messaging, phone_events
 
 
 FRAME = struct.Struct("<cH")
@@ -92,10 +92,24 @@ async def phone_media(target, remote_jar):
                 await adb(target, "forward", "--remove", f"tcp:{port}")
 
 
+async def incoming_number(target):
+    with suppress(GatewayError, OSError, SmsError, ValueError, TimeoutError):
+        async with asyncio.timeout(1.5):
+            # The Android broadcast can arrive after the telephony state changes.
+            for _ in range(5):
+                response = await companion_call(adb, target, "caller_id")
+                number = response.get("number")
+                if isinstance(number, str) and re.fullmatch(r"[+]?[0-9]{1,20}", number):
+                    return number
+                await asyncio.sleep(0.15)
+    return ""
+
+
 class InboundCall:
-    def __init__(self, target, peer, phone, device=""):
+    def __init__(self, target, peer, phone, device="", caller_number=""):
         self.target = target
         self.device = device
+        self.caller_number = caller_number
         self.peer = peer
         self.reader, self.writer = phone
         self.loop = asyncio.get_running_loop()
@@ -164,7 +178,11 @@ class InboundCall:
                 return
 
     async def run(self):
-        await self.send_peer(b"R" + self.device.encode("ascii"))
+        device = self.device.encode("ascii")
+        if self.caller_number:
+            await self.send_peer(b"I" + device + b"\0" + self.caller_number.encode("ascii"))
+        else:
+            await self.send_peer(b"R" + device)
         tasks = {asyncio.create_task(method()) for method in (
             self.handle_asterisk, self.handle_phone, self.watch_call,
         )}
@@ -185,7 +203,7 @@ class InboundCall:
                 await self.action("hangup")
 
 
-async def watch_inbound_calls(target, socket_path, remote_jar, device):
+async def watch_inbound_calls(target, socket_path, remote_jar, device, caller_id=False):
     announced = False
     while True:
         state = await phone_action(target, "status")
@@ -195,11 +213,12 @@ async def watch_inbound_calls(target, socket_path, remote_jar, device):
             announced = True
             try:
                 async with phone_media(target, remote_jar) as phone:
+                    number = await incoming_number(target) if caller_id else ""
                     if await phone_action(target, "status") == "ringing":
                         with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
                             peer.setblocking(False)
                             await asyncio.wait_for(asyncio.get_running_loop().sock_connect(peer, socket_path), 2)
-                            await InboundCall(target, peer, phone, device).run()
+                            await InboundCall(target, peer, phone, device, number).run()
             except (GatewayError, OSError, TimeoutError, asyncio.IncompleteReadError) as error:
                 print(f"Android {device or 'USB'} call bridge ended: {error}", flush=True)
         await asyncio.sleep(0.35)
@@ -231,18 +250,18 @@ def helper_path():
     return "/data/local/tmp/clawcall_" + uuid.uuid4().hex + ".jar"
 
 
-async def attached_phone(device, target, socket_path, jar, messages, remote_jar):
+async def attached_phone(device, target, socket_path, jar, messages, remote_jar, caller_id=False):
     try:
         await adb(target, "push", str(jar), remote_jar, timeout=30)
         print(f"Android {device or 'USB'} ready; waiting for an incoming call.", flush=True)
         async with phone_events(messages, device, target):
-            await watch_inbound_calls(target, socket_path, remote_jar, device)
+            await watch_inbound_calls(target, socket_path, remote_jar, device, caller_id)
     finally:
         with suppress(GatewayError, OSError, TimeoutError):
             await adb(target, "shell", "rm", "-f", remote_jar)
 
 
-async def named_phone(device, serial, socket_path, jar, messages):
+async def named_phone(device, serial, socket_path, jar, messages, caller_id=False):
     waiting = False
     remote_jar = helper_path()
     while True:
@@ -250,7 +269,7 @@ async def named_phone(device, serial, socket_path, jar, messages):
             target = await usb_target(serial)
             if target is not None:
                 waiting = False
-                await attached_phone(device, target, socket_path, jar, messages, remote_jar)
+                await attached_phone(device, target, socket_path, jar, messages, remote_jar, caller_id)
             elif not waiting:
                 print(f"Android {device} waiting for its authorized USB device.", flush=True)
                 waiting = True
@@ -261,15 +280,15 @@ async def named_phone(device, serial, socket_path, jar, messages):
         await asyncio.sleep(1)
 
 
-async def server(socket_path, jar, sms_socket, devices):
+async def server(socket_path, jar, sms_socket, devices, caller_id=False):
     target = await default_target() if not devices else None
     async with messaging(adb, devices or {"": None}, socket_path, sms_socket) as messages:
         if target is not None:
-            await attached_phone("", target, socket_path, jar, messages, helper_path())
+            await attached_phone("", target, socket_path, jar, messages, helper_path(), caller_id)
             return
         async with asyncio.TaskGroup() as workers:
             for name, serial in devices.items():
-                workers.create_task(named_phone(name, serial, socket_path, jar, messages))
+                workers.create_task(named_phone(name, serial, socket_path, jar, messages, caller_id))
 
 
 def load_devices(path):
@@ -292,9 +311,9 @@ def load_devices(path):
     return devices
 
 
-async def run_until_stopped(socket_path, jar, sms_socket, devices):
+async def run_until_stopped(socket_path, jar, sms_socket, devices, caller_id=False):
     loop = asyncio.get_running_loop()
-    task = asyncio.create_task(server(socket_path, jar, sms_socket, devices))
+    task = asyncio.create_task(server(socket_path, jar, sms_socket, devices, caller_id))
     loop.add_signal_handler(signal.SIGTERM, task.cancel)
     try:
         await task
@@ -310,12 +329,13 @@ def main():
     parser.add_argument("--helper-jar", type=Path, default=DEFAULT_JAR)
     parser.add_argument("--sms-socket", help="Enable SMS with a separate local socket for Asterisk send requests.")
     parser.add_argument("--devices", type=Path, help="JSON mapping device names to physical USB ADB serials.")
+    parser.add_argument("--caller-id", action="store_true", help="Read allowed caller numbers from the Android companion.")
     args = parser.parse_args()
     if not args.helper_jar.is_file():
         parser.exit(1, "Build the PhoneBridge helper or provide --helper-jar.\n")
     try:
         devices = load_devices(args.devices) if args.devices else None
-        asyncio.run(run_until_stopped(args.socket, args.helper_jar.resolve(), args.sms_socket, devices))
+        asyncio.run(run_until_stopped(args.socket, args.helper_jar.resolve(), args.sms_socket, devices, args.caller_id))
     except KeyboardInterrupt:
         return
     except (GatewayError, OSError, ValueError, TimeoutError) as error:

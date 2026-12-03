@@ -18,6 +18,21 @@ class SmsError(Exception):
     pass
 
 
+async def companion_call(adb, target, method, argument=None):
+    command = ["shell", "content", "call", "--uri", PROVIDER, "--method", method]
+    if argument is not None:
+        command.extend(("--arg", str(argument)))
+    response = await adb(target, *command, timeout=5)
+    payload = re.fullmatch(rb"(?:Result: )?Bundle\[\{payload=([A-Za-z0-9_-]+)\}\]", response)
+    if not payload:
+        raise SmsError("Install and authorize the Android USB SMS companion.")
+    encoded = payload[1]
+    data = json.loads(base64.urlsafe_b64decode(encoded + b"=" * (-len(encoded) % 4)))
+    if not isinstance(data, dict):
+        raise SmsError("Invalid SMS companion response.")
+    return data
+
+
 class SmsGateway:
     def __init__(self, adb, devices, asterisk_socket):
         self.adb = adb
@@ -27,18 +42,7 @@ class SmsGateway:
         self.loop = asyncio.get_running_loop()
 
     async def provider(self, target, method, argument=None):
-        command = ["shell", "content", "call", "--uri", PROVIDER, "--method", method]
-        if argument is not None:
-            command.extend(("--arg", str(argument)))
-        response = await self.adb(target, *command, timeout=5)
-        payload = re.fullmatch(rb"(?:Result: )?Bundle\[\{payload=([A-Za-z0-9_-]+)\}\]", response)
-        if not payload:
-            raise SmsError("Install and authorize the Android USB SMS companion.")
-        encoded = payload[1]
-        data = json.loads(base64.urlsafe_b64decode(encoded + b"=" * (-len(encoded) % 4)))
-        if not isinstance(data, dict):
-            raise SmsError("Invalid SMS companion response.")
-        return data
+        return await companion_call(self.adb, target, method, argument)
 
     async def accept_sends(self, listener):
         pending = set()

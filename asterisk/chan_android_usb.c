@@ -30,6 +30,7 @@
 #define SMS_PACKET_BYTES 8192
 #define SMS_BODY_BYTES 4000
 #define DEVICE_NAME_BYTES 32
+#define CALLER_NUMBER_BYTES 21
 
 static struct sockaddr_un listener_address = { .sun_family = AF_UNIX };
 static struct sockaddr_un sms_address = { .sun_family = AF_UNIX };
@@ -52,7 +53,7 @@ static int send_control(int fd, char control)
 	return send(fd, &control, 1, MSG_NOSIGNAL) == 1 ? 0 : -1;
 }
 
-static int valid_sms_number(const char *number)
+static int valid_phone_number(const char *number)
 {
 	if (*number == '+') {
 		++number;
@@ -102,7 +103,7 @@ static int android_sms_send(const struct ast_msg *msg, const char *to, const cha
 		transport = "lms";
 		number += strlen("lms:");
 	}
-	if (!valid_sms_number(number) || ast_strlen_zero(body) || strlen(body) > SMS_BODY_BYTES) {
+	if (!valid_phone_number(number) || ast_strlen_zero(body) || strlen(body) > SMS_BODY_BYTES) {
 		return -1;
 	}
 	ast_uuid_generate_str(id, sizeof(id));
@@ -307,7 +308,7 @@ static struct ast_channel_tech android_tech = {
 	.write = android_write,
 };
 
-static int start_inbound(int fd, const char *device)
+static int start_inbound(int fd, const char *device, const char *caller_number)
 {
 	struct usb_call *call;
 	struct ast_channel *chan;
@@ -316,7 +317,7 @@ static int start_inbound(int fd, const char *device)
 	if (!call) {
 		return -1;
 	}
-	chan = ast_channel_alloc(1, AST_STATE_RING, NULL, NULL, NULL, inbound_extension,
+	chan = ast_channel_alloc(1, AST_STATE_RING, caller_number, NULL, NULL, inbound_extension,
 		inbound_context, NULL, NULL, 0, "AndroidUSB/%s", device[0] ? device : "inbound");
 	if (!chan) {
 		ast_free(call);
@@ -365,7 +366,18 @@ static void *listen_for_calls(void *unused)
 			if (size >= 1 && size <= 1 + DEVICE_NAME_BYTES && packet[0] == 'R') {
 				packet[size] = '\0';
 				if ((size == 1 || (strlen(packet + 1) == size - 1 && valid_device(packet + 1)))
-					&& !start_inbound(fd, packet + 1)) {
+					&& !start_inbound(fd, packet + 1, NULL)) {
+					continue;
+				}
+			}
+			if (size >= 3 && size <= 2 + DEVICE_NAME_BYTES + CALLER_NUMBER_BYTES && packet[0] == 'I') {
+				char *device = packet + 1;
+				char *separator = memchr(device, '\0', size - 1);
+				char *number = separator ? separator + 1 : NULL;
+				packet[size] = '\0';
+				if (number && !memchr(number, '\0', packet + size - number)
+					&& (!*device || valid_device(device)) && valid_phone_number(number)
+					&& !start_inbound(fd, device, number)) {
 					continue;
 				}
 			}

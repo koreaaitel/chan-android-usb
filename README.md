@@ -47,6 +47,10 @@ exten => s,1,Dial(PJSIP/1001,30)
 
 Reload the dialplan after editing. Confirm answering, two-way audio, and hanging up from either side with a test call. If USB authorization does not appear, check ADB as the service account using `sudo -u asterisk env HOME=/var/lib/chan-android-usb adb devices -l`. A separate ADB daemon already running on the host may need to be stopped so the service account can manage the phone.
 
+## Incoming caller ID
+
+To pass an incoming number to the Asterisk dialplan as `${CALLERID(num)}`, enable the [optional caller ID companion](asterisk/README.md#incoming-caller-id). The voice channel uses the same two-way USB audio path whether a number is available or withheld.
+
 ## Multiple phones and messaging
 
 Copy [the sample device map](asterisk/devices.json.sample) to `/etc/asterisk/android-usb-devices.json` and replace each example serial with the authorized USB serial shown by ADB. Set the following line in `/etc/default/chan-android-usb` and run `sudo systemctl restart chan-android-usb`. Use `${ANDROIDUSB_DEVICE}` in the dialplan to route each phone.

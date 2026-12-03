@@ -31,6 +31,9 @@ public final class UsbSmsProvider extends ContentProvider {
         }
         long caller = Binder.clearCallingIdentity();
         try {
+            if ("caller_id".equals(method)) {
+                return response(new JSONObject().put("number", IncomingCaller.takeNumber(context)));
+            }
             SmsStore store = SmsStore.open(context);
             switch (method) {
                 case "peek":

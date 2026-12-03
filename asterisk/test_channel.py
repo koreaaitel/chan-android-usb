@@ -69,7 +69,8 @@ async def scenario(args, end_at_pbx):
     with patch.object(gateway, "phone_action", phone.action), socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
         peer.setblocking(False)
         await loop.sock_connect(peer, args.socket)
-        bridge = gateway.InboundCall([], peer, (phone.reader, phone))
+        caller_number = "+15550101001" if end_at_pbx else ""
+        bridge = gateway.InboundCall([], peer, (phone.reader, phone), caller_number=caller_number)
         task = asyncio.create_task(bridge.run())
         try:
             while not bridge.bridged:
@@ -80,9 +81,11 @@ async def scenario(args, end_at_pbx):
             pcm = struct.pack("<320h", *(sample - 160 for sample in range(320)))
             phone.feed(b"D", pcm)
             assert await asyncio.wait_for(phone.uplink.get(), 4) == pcm
+            active = await asterisk_cli(args, "core show channels concise")
+            channel = next(line.split("!", 1)[0] for line in active.splitlines() if line.startswith("AndroidUSB/"))
+            detail = await asterisk_cli(args, f"core show channel {channel}")
+            assert f"Caller ID: {caller_number or '(N/A)'}" in detail, detail
             if end_at_pbx:
-                active = await asterisk_cli(args, "core show channels concise")
-                channel = next(line.split("!", 1)[0] for line in active.splitlines() if line.startswith("AndroidUSB/"))
                 await asterisk_cli(args, f"channel request hangup {channel}")
             else:
                 phone.end()
@@ -147,7 +150,7 @@ async def two_simultaneous_calls(args):
 async def test(args):
     await asyncio.wait_for(scenario(args, False), 10)
     await asyncio.wait_for(scenario(args, True), 10)
-    print("Passed: inbound channel, answer, bit-exact PCM echo, phone hangup and Asterisk hangup.")
+    print("Passed: inbound channel, caller ID, answer, bit-exact PCM echo, phone hangup and Asterisk hangup.")
     await asyncio.wait_for(two_simultaneous_calls(args), 10)
     print("Passed: separate AndroidUSB channels, concurrent bit-exact PCM, and independent hangup.")
 

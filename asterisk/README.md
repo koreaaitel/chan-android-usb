@@ -13,7 +13,15 @@ python3 asterisk-gateway.py --socket /run/asterisk/android-usb.sock --helper-jar
 
 The Asterisk module and gateway share a local Unix socket. The gateway account needs access to the socket and to the authorized USB device. The configured socket directory should be controlled by the service account or group.
 
-The gateway waits for decoded PCM before acknowledging answer to Asterisk. It asks Android to mute the handset microphone during the bridge. Use a dedicated phone and SIM. The gateway operates on the handset's current call. Passing caller ID from the handset is currently unsupported.
+The gateway waits for decoded PCM before acknowledging answer to Asterisk. It asks Android to mute the handset microphone during the bridge. Use a dedicated phone and SIM. The gateway operates on the handset's current call.
+
+## Incoming caller ID
+
+Build and install the [Android companion](#carrier-sms-multipart-text-and-lms), then open it and choose **Allow incoming caller ID for the USB gateway**. Grant Phone and Call logs access. Android must allowlist the restricted call log permission at install time. The SMS permissions are optional for caller ID.
+
+Add `--caller-id` to `ANDROIDUSB_OPTIONS` in `/etc/default/chan-android-usb`, or to the manual gateway command. Restart the gateway and load the matching channel module. The number is available as `${CALLERID(num)}` from the first dialplan priority. The companion checks that the phone has one active modem and is still ringing. A withheld, unavailable, stale, or unsupported number leaves caller ID unset. The number is retained briefly in memory and read only by the authorized ADB shell.
+
+The same incoming channel carries 16 kHz signed-linear audio in both directions. The gateway starts the Android audio helper over USB for the call. Use the Echo dialplan or bridge to a SIP extension to validate both directions on your device.
 
 ## Multiple USB phones
 

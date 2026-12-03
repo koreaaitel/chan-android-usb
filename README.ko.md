@@ -57,6 +57,12 @@ sudo -u asterisk env HOME=/var/lib/chan-android-usb adb devices -l
 
 다른 계정에서 띄운 ADB 서버가 USB 기기를 사용 중이라면 서비스 계정에서 기기를 관리할 수 있도록 기존 ADB 서버를 종료해야 할 수 있습니다.
 
+## 수신 발신번호 표시
+
+`sh android-sms/build.sh`로 Android 보조 앱을 빌드한 뒤 출력된 APK를 휴대폰에 설치합니다. 앱을 열고 **Allow incoming caller ID for the USB gateway**를 눌러 전화 및 통화 기록 권한을 허용합니다. Android 설치 관리자가 통화 기록 권한을 허용해야 합니다. 발신번호 사용에 SMS 권한은 필요하지 않습니다.
+
+`/etc/default/chan-android-usb`의 `ANDROIDUSB_OPTIONS`에 `--caller-id`를 추가하고 게이트웨이를 재시작하세요. 수신 다이얼플랜의 첫 단계부터 `${CALLERID(num)}`으로 번호를 읽을 수 있습니다. 활성 모뎀 한 개를 사용하는 휴대폰에서 번호가 공개된 수신 통화를 지원합니다. 번호가 숨겨졌거나 확인할 수 없는 통화도 기존과 같이 연결되며 발신번호는 비워 둡니다.
+
 ## 여러 휴대폰과 SMS/LMS
 
 [기기 설정 예제](asterisk/devices.json.sample)를 `/etc/asterisk/android-usb-devices.json`으로 복사하고 예제 시리얼을 ADB에 표시된 승인된 USB 시리얼로 바꿉니다. `/etc/default/chan-android-usb`에 아래 줄을 추가한 뒤 `sudo systemctl restart chan-android-usb`를 실행하세요. 다이얼플랜에서는 `${ANDROIDUSB_DEVICE}`로 어느 휴대폰에 전화가 왔는지 구분할 수 있습니다.
