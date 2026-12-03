@@ -1,0 +1,7 @@
+[general]
+socket=/run/asterisk/android-usb.sock
+context=from-android-usb
+extension=s
+; Enable SMS only when the Android SMS companion is installed and authorized.
+; sms_socket=/run/asterisk/android-usb-sms.sock
+; sms_context=from-android-usb-sms

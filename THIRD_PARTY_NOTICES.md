@@ -1,0 +1,4 @@
+# Third-party software
+
+- [Asterisk 22.11.0](https://github.com/asterisk/asterisk/blob/22.11.0/LICENSE) is distributed under GPL version 2. This repository publishes the KoreaAITel module source under MIT with a GPL-2.0-only option for the native driver. Build and distribute an Asterisk-linked module under the terms applicable to your Asterisk installation. No Asterisk source tree or prebuilt module is included in this repository.
+- [PhoneBridge](https://github.com/AbinMadathil07/PhoneBridge/tree/3feb31e548f0823ab760de797e5d6f0ee9ff90d3) supplies the Android call audio helper. It is available under [MIT](https://github.com/AbinMadathil07/PhoneBridge/blob/3feb31e548f0823ab760de797e5d6f0ee9ff90d3/LICENSE-MIT) or [Apache-2.0](https://github.com/AbinMadathil07/PhoneBridge/blob/3feb31e548f0823ab760de797e5d6f0ee9ff90d3/LICENSE-APACHE). The build fetches the pinned source into `.build/`. Keep its notices and license when redistributing its code or helper.

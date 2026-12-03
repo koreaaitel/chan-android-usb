@@ -1,0 +1,13 @@
+[from-android-usb]
+; Use this only for a dedicated test line. It answers and echoes the caller.
+exten => s,1,NoOp(Android USB incoming carrier call from device ${ANDROIDUSB_DEVICE})
+ same => n,Answer()
+ same => n,Echo()
+ same => n,Hangup()
+
+[from-android-usb-sms]
+; Route MESSAGE(from), MESSAGE(body) and androidusb_* MESSAGE_DATA to your application.
+; androidusb_device identifies the configured phone. androidusb_transport identifies sms or lms.
+; The example logs only the event type. Production logs should omit SMS content.
+exten => s,1,NoOp(Android USB SMS event ${MESSAGE_DATA(androidusb_event)} from device ${MESSAGE_DATA(androidusb_device)})
+ same => n,Hangup()

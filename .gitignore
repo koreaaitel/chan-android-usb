@@ -1,0 +1,5 @@
+/.build/
+__pycache__/
+*.keystore
+*.jks
+devices.json
