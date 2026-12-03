@@ -1,5 +1,7 @@
 # chan_android_usb
 
+**English** · [한국어](README.ko.md)
+
 `chan_android_usb` is a native Asterisk channel driver that uses a USB-connected Android phone as an inbound cellular line. Calls enter the Asterisk dialplan as `AndroidUSB/…` channels. Asterisk can ring a SIP extension, answer the phone, carry audio in both directions, and hang up. Each configured phone can handle one active call.
 
 The Linux gateway handles Android USB debugging (ADB) and runs a small call-audio helper on the handset. The build fetches the helper from a pinned upstream source revision. Once installed, the driver and gateway run on the Asterisk host.
@@ -12,9 +14,11 @@ The Linux gateway handles Android USB debugging (ADB) and runs a small call-audi
 
 ## Install
 
-From the repository root, build and install onto the Asterisk host. Substitute your Asterisk source, module, and configuration directories.
+Clone the repository on the Asterisk host, then build and install. Substitute your Asterisk source, module, and configuration directories.
 
 ```sh
+git clone https://github.com/koreaaitel/chan-android-usb.git
+cd chan-android-usb
 sh install.sh build /path/to/configured-asterisk-source
 sudo sh install.sh install /usr/lib/asterisk/modules /etc/asterisk
 ```
@@ -45,7 +49,13 @@ Reload the dialplan after editing. Confirm answering, two-way audio, and hanging
 
 ## Multiple phones and messaging
 
-Use a device map to give each USB phone a stable dialplan name and route calls concurrently. SMS and text-only MMS (LMS) are optional and require the Android messaging companion. See [device mapping, messaging, and verification](asterisk/README.md).
+Copy [the sample device map](asterisk/devices.json.sample) to `/etc/asterisk/android-usb-devices.json` and replace each example serial with the authorized USB serial shown by ADB. Set the following line in `/etc/default/chan-android-usb` and run `sudo systemctl restart chan-android-usb`. Use `${ANDROIDUSB_DEVICE}` in the dialplan to route each phone.
+
+```sh
+ANDROIDUSB_OPTIONS="--devices /etc/asterisk/android-usb-devices.json"
+```
+
+SMS and text-only MMS (LMS) are optional and require the Android messaging companion. Once messaging is configured, set `MESSAGE(body)` and use `MessageSend(androidusb:phone01:<number>)` for SMS or `MessageSend(androidusb:phone01:lms:<number>)` for LMS. See [device mapping, messaging setup, and verification](asterisk/README.md).
 
 ## Compatibility
 
