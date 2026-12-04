@@ -24,8 +24,18 @@ if [ "$(git -C "$upstream" rev-parse HEAD)" != "$revision" ]; then
     exit 1
 fi
 
-if [ ! -f "$directory/.build/helper-$revision" ] || [ ! -f "$upstream/android/helper/phonebridge-helper.jar" ]; then
-    sh "$upstream/scripts/build-android-helper.sh"
-    touch "$directory/.build/helper-$revision"
+patch_file="$directory/patches/phonebridge-samsung-telephony.patch"
+patch_id=$(git hash-object "$patch_file")
+stamp="$directory/.build/helper-$revision-$patch_id"
+jar="$upstream/android/helper/phonebridge-helper.jar"
+if [ ! -f "$stamp" ] || [ ! -f "$jar" ]; then
+    scratch=$(mktemp -d "$directory/.build/phonebridge-helper.XXXXXX")
+    trap 'rm -rf "$scratch"' EXIT
+    git -C "$upstream" archive "$revision" android/helper/src scripts/build-android-helper.sh |
+        tar -x -C "$scratch"
+    patch -s -d "$scratch" -p1 < "$patch_file"
+    sh "$scratch/scripts/build-android-helper.sh"
+    mv "$scratch/android/helper/phonebridge-helper.jar" "$jar"
+    touch "$stamp"
 fi
-printf '%s\n' "$upstream/android/helper/phonebridge-helper.jar"
+printf '%s\n' "$jar"

@@ -72,3 +72,17 @@ done
 printf 'Call transition to %s was not confirmed; phone reports %s.\n' "$expected" "$state"
 exit 5
 """
+
+
+# Filter the current Telecom calls on the phone so phone numbers never enter gateway logs.
+CURRENT_CALL_SCRIPT = r"""
+dumpsys -t 3 telecom | awk '
+    /^[[:space:]]*mCalls:[[:space:]]*$/ { print "CALLS"; live = 1; next }
+    live && /^[[:space:]]*m[A-Z][A-Za-z]+:/ { exit }
+    live && /\[Call id=[A-Za-z0-9@_-]+, state=[A-Z_]+,/ {
+        sub(/^.*\[Call id=/,"")
+        sub(/,.state=/," ")
+        sub(/,.*/,"")
+        print
+    }'
+"""

@@ -1,6 +1,6 @@
 # `chan_android_usb`
 
-An inbound cellular call on a configured Android phone creates an `AndroidUSB/…` channel on a Linux Asterisk host. `Answer()` or a bridged extension answering takes the cellular call. Hanging up propagates in either direction. The channel uses mono `slin16`, with Asterisk handling any translation needed for the other leg. Multiple phones can each handle one call concurrently. Dial-out and simultaneous calls on the same phone are outside this module's scope.
+An inbound cellular call on a configured Android phone creates an `AndroidUSB/…` channel on a Linux Asterisk host. `Answer()` or a bridged extension answering takes the cellular call. Hanging up propagates in either direction. The channel uses mono `slin16`, with Asterisk handling any translation needed for the other leg. Multiple phones can each handle one call concurrently. Outbound dialing is available when explicitly enabled.
 
 ## Deployment
 
@@ -14,6 +14,20 @@ python3 asterisk-gateway.py --socket /run/asterisk/android-usb.sock --helper-jar
 The Asterisk module and gateway share a local Unix socket. The gateway account needs access to the socket and to the authorized USB device. The configured socket directory should be controlled by the service account or group.
 
 The gateway waits for decoded PCM before acknowledging answer to Asterisk. It asks Android to mute the handset microphone during the bridge. Use a dedicated phone and SIM. The gateway operates on the handset's current call.
+
+## Outbound calls
+
+Set `outbound_socket=/run/asterisk/android-usb-outbound.sock` in `android_usb.conf` and append `--outbound-socket /run/asterisk/android-usb-outbound.sock` to the gateway command or its `ANDROIDUSB_OPTIONS` setting. When the channel is idle, unload and load the module, then restart the service. Grant both service accounts access to the socket directory. The dialplan context that exposes SIM dialing controls who may place calls.
+
+A single device accepts `Dial(AndroidUSB/<number>,35)`. A named device accepts `Dial(AndroidUSB/phone01/<number>,35)`. Use the handset's default voice SIM and use a dedicated handset. Each phone can handle one call at a time. The gateway checks Android Telecom for the active call before acknowledging answer. On Android builds with incompatible call-state output, dialing or answer confirmation may fail.
+
+For an authorized test with the Asterisk CLI and the installed `res_clioriginate`, `app_playback`, `codec_resample`, and `format_sln` modules:
+
+```text
+channel originate AndroidUSB/phone01/<number> application Playback /path/to/test-voice
+```
+
+Place signed-linear 16 kHz mono PCM in `/path/to/test-voice.sln16`. Confirm the called endpoint actually receives the spoken audio. The Galaxy S22 path uses the Samsung in-call uplink and keeps the handset microphone enabled. USB capture leaves handset call playback available.
 
 ## Incoming caller ID
 

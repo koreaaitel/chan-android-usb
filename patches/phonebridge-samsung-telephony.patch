@@ -1,0 +1,91 @@
+--- a/android/helper/src/dev/abin/phonebridge/AudioServer.java
++++ b/android/helper/src/dev/abin/phonebridge/AudioServer.java
+@@ -174,0 +175,2 @@
++        private final Protocol.Channel statusChannel;
++        private final boolean samsungUplink = CallAudio.useSamsungUplink();
+@@ -182,0 +185 @@
++            this.statusChannel = channel;
+@@ -195 +198 @@
+-            if (muteMic) {
++            if (muteMic && !CallAudio.useSamsungUplink()) {
+@@ -211,0 +215,16 @@
++            if (samsungUplink) {
++                if (frames == 0) {
++                    byte[] silence = new byte[Protocol.FRAME_BYTES * 3];
++                    track.write(silence, 0, silence.length);
++                    track.play();
++                }
++                if (!CallAudio.isTelephonyOutput(track)) {
++                    if (frames >= 25) {
++                        sendQuietly(statusChannel, Protocol.ERROR, "uplink: Samsung telephony route is unavailable");
++                        track.release();
++                        track = null;
++                        return;
++                    }
++                    pcm = new byte[pcm.length];
++                }
++            }
+@@ -219 +238 @@
+-            if (frames == prefillFrames) {
++            if (!samsungUplink && frames == prefillFrames) {
+--- a/android/helper/src/dev/abin/phonebridge/CallAudio.java
++++ b/android/helper/src/dev/abin/phonebridge/CallAudio.java
+@@ -3,0 +4 @@
++import android.media.AudioDeviceInfo;
+@@ -8,0 +10 @@
++import android.os.Build;
+@@ -45,0 +48,9 @@
++    static boolean useSamsungUplink() {
++        return "samsung".equalsIgnoreCase(Build.MANUFACTURER);
++    }
++
++    static boolean isTelephonyOutput(AudioTrack track) {
++        AudioDeviceInfo device = track.getRoutedDevice();
++        return device != null && device.getType() == AudioDeviceInfo.TYPE_TELEPHONY;
++    }
++
+@@ -49,2 +60,7 @@
+-        AudioAttributes.Builder.class.getMethod("setSystemUsage", int.class)
+-                .invoke(attributes, USAGE_CALL_ASSISTANT);
++        if (useSamsungUplink()) {
++            // Explicit telephony routing with this usage selects Samsung's incall_music_uplink output.
++            attributes.setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION);
++        } else {
++            AudioAttributes.Builder.class.getMethod("setSystemUsage", int.class)
++                    .invoke(attributes, USAGE_CALL_ASSISTANT);
++        }
+@@ -70 +86,11 @@
+-        return track;
++        if (!useSamsungUplink()) {
++            return track;
++        }
++        AudioManager media = ShellRuntime.install().getSystemService(AudioManager.class);
++        for (AudioDeviceInfo output : media.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
++            if (output.getType() == AudioDeviceInfo.TYPE_TELEPHONY && track.setPreferredDevice(output)) {
++                return track;
++            }
++        }
++        track.release();
++        throw new IllegalStateException("Samsung telephony output could not be selected");
+--- a/android/helper/src/dev/abin/phonebridge/ShellRuntime.java
++++ b/android/helper/src/dev/abin/phonebridge/ShellRuntime.java
+@@ -7,0 +8 @@
++import android.os.Build;
+@@ -42,0 +44,3 @@
++        if ("samsung".equalsIgnoreCase(Build.MANUFACTURER)) {
++            initializeConfigurationController(activityThreadClass, activityThread);
++        }
+@@ -50,0 +55,13 @@
++    }
++
++    private static void initializeConfigurationController(Class<?> activityThreadClass, Object activityThread)
++            throws ReflectiveOperationException {
++        // Samsung's display lookup consults this controller while the system context is being created.
++        Field field = activityThreadClass.getDeclaredField("mConfigurationController");
++        field.setAccessible(true);
++        if (field.get(activityThread) == null) {
++            Constructor<?> constructor = field.getType()
++                    .getDeclaredConstructor(Class.forName("android.app.ActivityThreadInternal"));
++            constructor.setAccessible(true);
++            field.set(activityThread, constructor.newInstance(activityThread));
++        }

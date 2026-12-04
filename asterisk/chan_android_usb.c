@@ -33,6 +33,7 @@
 #define CALLER_NUMBER_BYTES 21
 
 static struct sockaddr_un listener_address = { .sun_family = AF_UNIX };
+static struct sockaddr_un outbound_address = { .sun_family = AF_UNIX };
 static struct sockaddr_un sms_address = { .sun_family = AF_UNIX };
 static char inbound_context[AST_MAX_CONTEXT] = "from-android-usb";
 static char inbound_extension[AST_MAX_EXTENSION] = "s";
@@ -43,6 +44,8 @@ static pthread_t worker;
 
 struct usb_call {
 	int fd;
+	int outbound;
+	char destination[DEVICE_NAME_BYTES + CALLER_NUMBER_BYTES + 2];
 	int answered;
 	struct ast_frame frame;
 	unsigned char pcm[AST_FRIENDLY_OFFSET + MEDIA_BYTES];
@@ -212,6 +215,9 @@ static int android_answer(struct ast_channel *chan)
 	if (call->answered) {
 		return 0;
 	}
+	if (call->outbound) {
+		return -1;
+	}
 	peer = (struct pollfd) { .fd = call->fd, .events = POLLIN };
 	if (send_control(call->fd, 'A') || poll(&peer, 1, ANSWER_TIMEOUT_MS) != 1
 		|| recv(call->fd, &event, 1, MSG_TRUNC) != 1 || event != 'K') {
@@ -250,6 +256,29 @@ static struct ast_frame *android_read(struct ast_channel *chan)
 	n = recv(call->fd, packet, sizeof(packet), MSG_TRUNC);
 	if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
 		return &ast_null_frame;
+	}
+	if (n == 1 && call->outbound) {
+		switch (packet[0]) {
+		case 'R':
+			call->frame = (struct ast_frame) {
+				.frametype = AST_FRAME_CONTROL, .subclass.integer = AST_CONTROL_RINGING,
+				.src = "AndroidUSB",
+			};
+			return &call->frame;
+		case 'K':
+			call->answered = 1;
+			call->frame = (struct ast_frame) {
+				.frametype = AST_FRAME_CONTROL, .subclass.integer = AST_CONTROL_ANSWER,
+				.src = "AndroidUSB",
+			};
+			return &call->frame;
+		case 'B':
+			ast_channel_hangupcause_set(chan, AST_CAUSE_USER_BUSY);
+			return NULL;
+		case 'F':
+			ast_channel_hangupcause_set(chan, AST_CAUSE_NORMAL_TEMPORARY_FAILURE);
+			return NULL;
+		}
 	}
 	if (n == 1 && packet[0] == 'K') {
 		return &ast_null_frame;
@@ -299,9 +328,102 @@ static int android_write(struct ast_channel *chan, struct ast_frame *frame)
 	return n == frame->datalen + 1 ? 0 : -1;
 }
 
+static struct ast_channel_tech android_tech;
+
+static void attach_channel(struct ast_channel *chan, struct usb_call *call, const char *device)
+{
+	ast_module_ref(ast_module_info->self);
+	ast_channel_tech_set(chan, &android_tech);
+	ast_channel_tech_pvt_set(chan, call);
+	ast_channel_set_fd(chan, 0, call->fd);
+	ast_channel_nativeformats_set(chan, android_tech.capabilities);
+	ast_channel_set_readformat(chan, ast_format_slin16);
+	ast_channel_set_rawreadformat(chan, ast_format_slin16);
+	ast_channel_set_writeformat(chan, ast_format_slin16);
+	ast_channel_set_rawwriteformat(chan, ast_format_slin16);
+	if (device[0]) {
+		pbx_builtin_setvar_helper(chan, "ANDROIDUSB_DEVICE", device);
+	}
+}
+
+static struct ast_channel *android_request(const char *type, struct ast_format_cap *cap,
+	const struct ast_assigned_ids *assignedids, const struct ast_channel *requestor,
+	const char *data, int *cause)
+{
+	char device[DEVICE_NAME_BYTES + 1] = "";
+	const char *slash;
+	const char *number;
+	struct ast_channel *chan;
+	struct usb_call *call;
+	int fd;
+
+	*cause = AST_CAUSE_CHANNEL_UNACCEPTABLE;
+	if (!outbound_address.sun_path[0] || ast_strlen_zero(data)) {
+		return NULL;
+	}
+	slash = strchr(data, '/');
+	number = slash ? slash + 1 : data;
+	if (slash) {
+		if (slash == data || slash - data > DEVICE_NAME_BYTES) {
+			return NULL;
+		}
+		memcpy(device, data, slash - data);
+		if (!valid_device(device)) {
+			return NULL;
+		}
+	}
+	if (!valid_phone_number(number)) {
+		*cause = AST_CAUSE_INVALID_NUMBER_FORMAT;
+		return NULL;
+	}
+	*cause = AST_CAUSE_REQUESTED_CHAN_UNAVAIL;
+	fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+	if (fd < 0) {
+		return NULL;
+	}
+	if (connect(fd, (struct sockaddr *) &outbound_address, sizeof(outbound_address))) {
+		close(fd);
+		return NULL;
+	}
+	call = ast_calloc(1, sizeof(*call));
+	if (!call) {
+		close(fd);
+		return NULL;
+	}
+	call->fd = fd;
+	call->outbound = 1;
+	ast_copy_string(call->destination, data, sizeof(call->destination));
+	chan = ast_channel_alloc(1, AST_STATE_DOWN, NULL, NULL, NULL, NULL, NULL,
+		assignedids, requestor, 0, "AndroidUSB/%s-out-%08x", device[0] ? device : "usb", (unsigned) ast_random());
+	if (!chan) {
+		close(fd);
+		ast_free(call);
+		return NULL;
+	}
+	attach_channel(chan, call, device);
+	ast_channel_unlock(chan);
+	return chan;
+}
+
+static int android_call(struct ast_channel *chan, const char *destination, int timeout)
+{
+	struct usb_call *call = ast_channel_tech_pvt(chan);
+	char packet[1 + sizeof(call->destination)] = { 'O' };
+	size_t length;
+
+	if (!call || !call->outbound || ast_channel_state(chan) != AST_STATE_DOWN) {
+		return -1;
+	}
+	length = strlen(call->destination);
+	memcpy(packet + 1, call->destination, length);
+	return send(call->fd, packet, length + 1, MSG_NOSIGNAL) == length + 1 ? 0 : -1;
+}
+
 static struct ast_channel_tech android_tech = {
 	.type = "AndroidUSB",
 	.description = "Android USB carrier phone channel",
+	.requester = android_request,
+	.call = android_call,
 	.answer = android_answer,
 	.hangup = android_hangup,
 	.read = android_read,
@@ -323,19 +445,8 @@ static int start_inbound(int fd, const char *device, const char *caller_number)
 		ast_free(call);
 		return -1;
 	}
-	ast_module_ref(ast_module_info->self);
 	call->fd = fd;
-	ast_channel_tech_set(chan, &android_tech);
-	ast_channel_tech_pvt_set(chan, call);
-	ast_channel_set_fd(chan, 0, fd);
-	ast_channel_nativeformats_set(chan, android_tech.capabilities);
-	ast_channel_set_readformat(chan, ast_format_slin16);
-	ast_channel_set_rawreadformat(chan, ast_format_slin16);
-	ast_channel_set_writeformat(chan, ast_format_slin16);
-	ast_channel_set_rawwriteformat(chan, ast_format_slin16);
-	if (device[0]) {
-		pbx_builtin_setvar_helper(chan, "ANDROIDUSB_DEVICE", device);
-	}
+	attach_channel(chan, call, device);
 	ast_channel_unlock(chan);
 	if (ast_pbx_start(chan)) {
 		ast_hangup(chan);
@@ -398,6 +509,7 @@ static int read_config(void)
 	const char *context;
 	const char *extension;
 	const char *sms_socket;
+	const char *outbound_socket;
 	const char *messages;
 	int valid;
 
@@ -408,17 +520,21 @@ static int read_config(void)
 	context = ast_variable_retrieve(cfg, "general", "context");
 	extension = ast_variable_retrieve(cfg, "general", "extension");
 	sms_socket = ast_variable_retrieve(cfg, "general", "sms_socket");
+	outbound_socket = ast_variable_retrieve(cfg, "general", "outbound_socket");
 	messages = ast_variable_retrieve(cfg, "general", "sms_context");
 	valid = path && path[0] == '/' && strlen(path) < sizeof(listener_address.sun_path)
 		&& (!context || (!ast_strlen_zero(context) && strlen(context) < sizeof(inbound_context)))
 		&& (!extension || (!ast_strlen_zero(extension) && strlen(extension) < sizeof(inbound_extension)))
 		&& (!sms_socket || (sms_socket[0] == '/' && strlen(sms_socket) < sizeof(sms_address.sun_path)
 			&& strcmp(sms_socket, path)))
+		&& (!outbound_socket || (outbound_socket[0] == '/' && strlen(outbound_socket) < sizeof(outbound_address.sun_path)
+			&& strcmp(outbound_socket, path) && (!sms_socket || strcmp(outbound_socket, sms_socket))))
 		&& (!messages || (!ast_strlen_zero(messages) && strlen(messages) < sizeof(sms_context)));
 	if (valid) {
 		ast_copy_string(listener_address.sun_path, path, sizeof(listener_address.sun_path));
 		ast_copy_string(inbound_context, context ? context : "from-android-usb", sizeof(inbound_context));
 		ast_copy_string(inbound_extension, extension ? extension : "s", sizeof(inbound_extension));
+		ast_copy_string(outbound_address.sun_path, outbound_socket ? outbound_socket : "", sizeof(outbound_address.sun_path));
 		ast_copy_string(sms_address.sun_path, sms_socket ? sms_socket : "", sizeof(sms_address.sun_path));
 		ast_copy_string(sms_context, messages ? messages : "from-android-usb-sms", sizeof(sms_context));
 	}

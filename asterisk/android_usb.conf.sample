@@ -5,3 +5,5 @@ extension=s
 ; Enable SMS only when the Android SMS companion is installed and authorized.
 ; sms_socket=/run/asterisk/android-usb-sms.sock
 ; sms_context=from-android-usb-sms
+; Enable SIM dialing and give the gateway the same path with --outbound-socket.
+; outbound_socket=/run/asterisk/android-usb-outbound.sock
