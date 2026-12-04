@@ -6,6 +6,8 @@
 
 The Linux gateway handles Android USB debugging (ADB) and runs a small call-audio helper on the handset. The build fetches the helper from a pinned upstream source revision. Once installed, the driver and gateway run on the Asterisk host.
 
+[USB debugging and live-call walkthrough with screenshots](docs/android-usb-setup.md)
+
 ## Requirements
 
 - Linux with systemd, Asterisk, Python 3.11 or later, and ADB on the system path. The default service uses the `asterisk` user and group and `/run/asterisk` for the channel socket. Give that account access to the Android USB device using your Linux distribution's Android udev rules.

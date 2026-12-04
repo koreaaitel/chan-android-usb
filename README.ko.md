@@ -6,6 +6,8 @@
 
 Linux 게이트웨이는 Android USB 디버깅(ADB)으로 휴대폰에 연결하고, 휴대폰에서 통화 오디오 헬퍼를 실행합니다. 빌드 스크립트가 고정된 버전의 헬퍼 소스를 가져옵니다. 설치 후 드라이버와 게이트웨이는 Asterisk 호스트에서 실행됩니다.
 
+[USB 디버깅과 AI 착신 실통화 가이드 · 실제 화면 포함](docs/android-usb-setup.ko.md)
+
 ## 요구 사항
 
 - systemd를 사용하는 Linux, Asterisk, Python 3.11 이상, 시스템 경로에 등록된 ADB가 필요합니다. 기본 서비스는 `asterisk` 사용자와 그룹을 사용하고, `/run/asterisk`에 채널 소켓을 둡니다. Linux 배포판의 Android udev 규칙을 적용해 이 계정이 USB 기기에 접근할 수 있도록 설정하세요.
